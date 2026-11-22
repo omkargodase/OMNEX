@@ -10,8 +10,6 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    op.execute("CREATE ROLE omnex_migrator NOLOGIN")
-
     op.create_table(
         "users",
         sa.Column("id", sa.Uuid(), primary_key=True),
@@ -83,6 +81,14 @@ def upgrade() -> None:
         sa.Column("provider_timestamp", sa.DateTime(timezone=True), nullable=False),
         sa.Column("retrieval_timestamp", sa.DateTime(timezone=True), nullable=False),
         sa.Column("data_origin", sa.String(length=16), nullable=False, server_default="MOCK"),
+        sa.CheckConstraint("timeframe = '5m'", name="ck_market_bars_timeframe_5m"),
+        sa.CheckConstraint("bar_end > bar_start", name="ck_market_bars_positive_duration"),
+        sa.CheckConstraint(
+            "high >= low AND high >= open AND high >= close AND low <= open AND low <= close",
+            name="ck_market_bars_ohlc_range",
+        ),
+        sa.CheckConstraint("volume >= 0", name="ck_market_bars_nonnegative_volume"),
+        sa.CheckConstraint("data_origin = 'MOCK'", name="ck_market_bars_mock_only"),
     )
 
     op.create_table(
@@ -95,6 +101,41 @@ def upgrade() -> None:
         sa.Column("option_type", sa.String(length=2), nullable=False),
         sa.Column("lot_size", sa.Integer(), nullable=False),
         sa.Column("tick_size", sa.Numeric(18, 4), nullable=False),
+        sa.CheckConstraint("option_type IN ('CE', 'PE')", name="ck_option_contracts_type"),
+        sa.CheckConstraint("strike > 0", name="ck_option_contracts_strike_positive"),
+        sa.CheckConstraint("lot_size > 0", name="ck_option_contracts_lot_size_positive"),
+        sa.CheckConstraint("tick_size > 0", name="ck_option_contracts_tick_size_positive"),
+    )
+
+    op.create_table(
+        "option_chain_snapshots",
+        sa.Column("id", sa.Uuid(), primary_key=True),
+        sa.Column("instrument_id", sa.Uuid(), sa.ForeignKey("instruments.id", ondelete="RESTRICT"), nullable=False),
+        sa.Column("snapshot_timestamp", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("provider", sa.String(length=64), nullable=False),
+        sa.Column("data_quality", sa.String(length=32), nullable=False),
+        sa.Column("data_origin", sa.String(length=16), nullable=False, server_default="MOCK"),
+        sa.CheckConstraint("data_origin = 'MOCK'", name="ck_option_chain_snapshots_mock_only"),
+    )
+
+    op.create_table(
+        "option_chain_snapshot_rows",
+        sa.Column("snapshot_id", sa.Uuid(), sa.ForeignKey("option_chain_snapshots.id", ondelete="CASCADE"), primary_key=True),
+        sa.Column("option_contract_id", sa.Uuid(), sa.ForeignKey("option_contracts.id", ondelete="RESTRICT"), primary_key=True),
+        sa.Column("ltp", sa.Numeric(18, 4), nullable=False),
+        sa.Column("ltp_timestamp", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("bid", sa.Numeric(18, 4), nullable=False),
+        sa.Column("ask", sa.Numeric(18, 4), nullable=False),
+        sa.Column("bid_quantity", sa.BigInteger(), nullable=False),
+        sa.Column("ask_quantity", sa.BigInteger(), nullable=False),
+        sa.Column("volume", sa.BigInteger(), nullable=False),
+        sa.Column("open_interest", sa.BigInteger(), nullable=False),
+        sa.CheckConstraint("ltp >= 0 AND bid >= 0 AND ask >= 0", name="ck_option_snapshot_prices_nonnegative"),
+        sa.CheckConstraint("ask >= bid", name="ck_option_snapshot_ask_gte_bid"),
+        sa.CheckConstraint(
+            "bid_quantity >= 0 AND ask_quantity >= 0 AND volume >= 0 AND open_interest >= 0",
+            name="ck_option_snapshot_quantities_nonnegative",
+        ),
     )
 
     op.execute("ALTER TABLE user_sessions ENABLE ROW LEVEL SECURITY")
@@ -105,11 +146,18 @@ def upgrade() -> None:
     op.execute("CREATE POLICY mfa_credentials_owner ON mfa_credentials USING (owner_user_id::text = current_setting('app.current_user_id', true)) WITH CHECK (owner_user_id::text = current_setting('app.current_user_id', true))")
     op.execute("CREATE POLICY audit_events_owner ON audit_events USING (owner_user_id::text = current_setting('app.current_user_id', true)) WITH CHECK (owner_user_id::text = current_setting('app.current_user_id', true))")
 
-    op.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON user_sessions, mfa_credentials, audit_events TO omnex_runtime")
-    op.execute("GRANT SELECT ON users, instruments, market_bars, option_contracts TO omnex_runtime")
+    op.execute("GRANT USAGE ON SCHEMA public TO omnex")
+    op.execute("GRANT SELECT, INSERT, UPDATE ON users TO omnex")
+    op.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON user_sessions, mfa_credentials TO omnex")
+    op.execute("GRANT SELECT, INSERT ON audit_events TO omnex")
+    op.execute("GRANT SELECT ON instruments, option_contracts TO omnex")
+    op.execute("GRANT SELECT, INSERT, UPDATE ON market_bars TO omnex")
+    op.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON option_chain_snapshots, option_chain_snapshot_rows TO omnex")
 
 
 def downgrade() -> None:
+    op.drop_table("option_chain_snapshot_rows")
+    op.drop_table("option_chain_snapshots")
     op.drop_table("option_contracts")
     op.drop_table("market_bars")
     op.drop_table("instruments")
@@ -117,5 +165,3 @@ def downgrade() -> None:
     op.drop_table("mfa_credentials")
     op.drop_table("user_sessions")
     op.drop_table("users")
-    op.execute("DROP ROLE IF EXISTS omnex_runtime")
-    op.execute("DROP ROLE IF EXISTS omnex_migrator")

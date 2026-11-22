@@ -4,12 +4,15 @@ services:
     environment:
       POSTGRES_DB: omnex
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Copy .env.example to .env and set local credentials}
+      OMNEX_RUNTIME_PASSWORD: ${OMNEX_RUNTIME_PASSWORD:?Set OMNEX_RUNTIME_PASSWORD in .env}
+      OMNEX_MIGRATOR_PASSWORD: ${OMNEX_MIGRATOR_PASSWORD:?Set OMNEX_MIGRATOR_PASSWORD in .env}
     ports:
       - "5432:5432"
     volumes:
       - omnex_pg:/var/lib/postgresql/data
-      - ./infrastructure/postgres/init.sql:/docker-entrypoint-initdb.d/10-init.sql:ro
+      - ./infrastructure/postgres/init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
+      - ./infrastructure/postgres/init.sql:/tmp/omnex-init.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d omnex"]
       interval: 5s
@@ -20,13 +23,26 @@ services:
     build:
       context: ./apps/api
     environment:
-      DATABASE_URL: postgresql+asyncpg://omnex:omnex_dev@postgres:5432/omnex
-      DATABASE_OWNER_URL: postgresql+asyncpg://postgres:postgres@postgres:5432/omnex
-      SESSION_SECRET: development-only-secret-change-before-production
+      DATABASE_URL: postgresql+asyncpg://omnex:${OMNEX_RUNTIME_PASSWORD:?Set OMNEX_RUNTIME_PASSWORD in .env}@postgres:5432/omnex
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      SESSION_SECRET: ${SESSION_SECRET:?Set SESSION_SECRET in .env}
+      MFA_ENCRYPTION_SECRET: ${MFA_ENCRYPTION_SECRET:?Set MFA_ENCRYPTION_SECRET in .env}
       ALLOWED_ORIGINS: '["http://localhost:3000"]'
       MOCK_MARKET_DATA: "true"
     ports:
       - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  migrate:
+    build:
+      context: ./apps/api
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      DATABASE_OWNER_URL: postgresql+asyncpg://omnex_migrator:${OMNEX_MIGRATOR_PASSWORD:?Set OMNEX_MIGRATOR_PASSWORD in .env}@postgres:5432/omnex
     depends_on:
       postgres:
         condition: service_healthy
@@ -35,7 +51,7 @@ services:
     build:
       context: ./apps/web
     environment:
-      NEXT_PUBLIC_API_URL: http://localhost:8000
+      OMNEX_API_URL: http://api:8000
     ports:
       - "3000:3000"
     depends_on:

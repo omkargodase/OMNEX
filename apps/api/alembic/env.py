@@ -5,6 +5,9 @@ from alembic import context
 from sqlalchemy import pool
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
+from app.config import settings
+from app.modules.identity import models as identity_models  # noqa: F401
+from app.modules.market_data import models as market_data_models  # noqa: F401
 from app.shared.database.base import Base
 
 config = context.config
@@ -13,7 +16,7 @@ if config.config_file_name:
 
 
 def get_url() -> str:
-    return config.get_main_option("sqlalchemy.url")
+    return settings.database_owner_url
 
 
 target_metadata = Base.metadata
