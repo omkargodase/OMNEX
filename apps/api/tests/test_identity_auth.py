@@ -23,11 +23,11 @@ def _register_and_login(client):
     assert registered.status_code == 201, registered.text
     logged_in = client.post("/api/v1/auth/login", json={"email": email, "password": password})
     assert logged_in.status_code == 200, logged_in.text
-    return email, password, logged_in.json()["csrf_token"], logged_in
+    return email, password, logged_in.json()["csrf_token"], logged_in, registered
 
 
 def test_registration_login_permissions_csrf_and_revocation(postgres_client):
-    email, _, csrf, login_response = _register_and_login(postgres_client)
+    email, _, csrf, login_response, registration_response = _register_and_login(postgres_client)
     cookie_headers = login_response.headers.get_list("set-cookie")
     assert any("omnex_access=" in header and "httponly" in header.lower() for header in cookie_headers)
     assert any("omnex_refresh=" in header and "httponly" in header.lower() for header in cookie_headers)
@@ -40,6 +40,32 @@ def test_registration_login_permissions_csrf_and_revocation(postgres_client):
     assert "market:read" in profile.json()["permissions"]
     assert "access_token" not in profile.json()
 
+    database_url = make_url(os.environ["DATABASE_URL"])
+
+    async def registered_audit_event():
+        connection = await asyncpg.connect(
+            host=database_url.host, port=database_url.port,
+            user=database_url.username, password=database_url.password,
+            database=database_url.database,
+        )
+        try:
+            async with connection.transaction():
+                await connection.execute(
+                    "SELECT set_config('app.current_user_id', $1, true)", profile.json()["user_id"]
+                )
+                return await connection.fetchrow(
+                    "SELECT actor_id, event_type, trace_id FROM audit_events "
+                    "WHERE owner_user_id=$1 AND event_type='identity.user_registered'",
+                    profile.json()["user_id"],
+                )
+        finally:
+            await connection.close()
+
+    audit_event = asyncio.run(registered_audit_event())
+    assert str(audit_event["actor_id"]) == profile.json()["user_id"]
+    assert audit_event["event_type"] == "identity.user_registered"
+    assert audit_event["trace_id"] == registration_response.headers["x-trace-id"]
+
     admin_result = postgres_client.get("/api/v1/auth/admin/access-check")
     assert admin_result.status_code == 403
 
@@ -51,7 +77,7 @@ def test_registration_login_permissions_csrf_and_revocation(postgres_client):
 
 
 def test_refresh_session_is_hashed_opaque_rotated_and_replay_rejected(postgres_client):
-    _, _, csrf, _ = _register_and_login(postgres_client)
+    _, _, csrf, _, _ = _register_and_login(postgres_client)
     old_access = postgres_client.cookies.get("omnex_access")
     old_refresh = postgres_client.cookies.get("omnex_refresh")
     assert old_access and old_refresh
@@ -92,7 +118,7 @@ def test_refresh_session_is_hashed_opaque_rotated_and_replay_rejected(postgres_c
 
 
 def test_mfa_enrollment_verification_rotates_session_and_gates_sensitive_action(postgres_client):
-    _, _, csrf, _ = _register_and_login(postgres_client)
+    _, _, csrf, _, _ = _register_and_login(postgres_client)
     initial_session = postgres_client.cookies.get("omnex_access")
     enrollment = postgres_client.post(
         "/api/v1/auth/mfa/enroll", headers={"X-CSRF-Token": csrf}
