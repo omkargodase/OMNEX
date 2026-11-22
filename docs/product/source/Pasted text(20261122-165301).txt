@@ -1,0 +1,632 @@
+# OMNEX — Revised Architecture Proposal
+
+This proposal remains at the planning stage. No project files have been created or changed.
+
+## 1. Architecture Style
+
+OMNEX will use a **modular monolith** deployed as one backend application.
+
+```mermaid
+flowchart LR
+    WEB[Next.js Trading Terminal]
+    API[FastAPI Application]
+
+    subgraph API[FastAPI Modular Monolith]
+        IAM[Identity & MFA]
+        MARKET[Market Data Gateway]
+        NEWS[News Intelligence]
+        TECH[Technical & Candle Analysis]
+        FUND[Fundamental & Macro]
+        OPT[Options Intelligence]
+        SENT[Market Sentiment]
+        TRADE[Trade Intelligence]
+        ENTRY[Entry Decision Engine]
+        POSITION[Position Management]
+        RISK[Risk Engine]
+        EXPLAIN[Explainability]
+        PAPER[Realistic Paper Trading]
+        BACKTEST[Backtesting & Replay]
+        LEARN[Learning Hub]
+        AUDIT[Audit & Data Quality]
+        WORKER[Scheduler / Background Worker]
+    end
+
+    DB[(PostgreSQL)]
+    ML[Separate ML Pipelines]
+    MOCK[Mock Market Data]
+    PROVIDERS[Licensed/Approved Providers]
+    BROKER[Broker APIs]
+
+    WEB --> API
+    API --> DB
+    API --> WORKER
+    WORKER --> API
+    ML -->|Versioned inference interface| API
+    API --> ML
+    MARKET --> MOCK
+    MARKET --> PROVIDERS
+    IAM --> BROKER
+```
+
+### Initial Infrastructure
+
+- PostgreSQL is the sole application database.
+- The FastAPI application owns background tasks and a simple scheduled worker.
+- Redis is optional and can be introduced when caching or coordination is required.
+- A dedicated task queue is optional when background workload justifies it.
+- Broker credentials remain in the backend and are never exposed to the frontend.
+- The modular monolith will provide module boundaries that could later become services.
+
+---
+
+## 2. Repository Structure
+
+```text
+omnex/
+├── apps/
+│   ├── web/
+│   │   ├── app/
+│   │   ├── components/
+│   │   ├── features/
+│   │   └── tests/
+│   └── api/
+│       ├── app/
+│       │   ├── main.py
+│       │   ├── config/
+│       │   ├── shared/
+│       │   │   ├── database/
+│       │   │   ├── security/
+│       │   │   ├── audit/
+│       │   │   └── contracts/
+│       │   └── modules/
+│       │       ├── identity/
+│       │       ├── market_data/
+│       │       ├── news/
+│       │       ├── technical/
+│       │       ├── fundamental/
+│       │       ├── options/
+│       │       ├── sentiment/
+│       │       ├── trade_intelligence/
+│       │       │   ├── entry/
+│       │       │   ├── position/
+│       │       │   └── explainability/
+│       │       ├── risk/
+│       │       ├── paper_trading/
+│       │       ├── backtesting/
+│       │       └── learning/
+│       └── tests/
+├── ml/
+│   ├── feature_pipelines/
+│   ├── training/
+│   ├── calibration/
+│   ├── evaluation/
+│   ├── registry/
+│   └── interface/
+├── infrastructure/
+│   ├── docker/
+│   ├── postgres/
+│   └── observability/
+├── docs/
+└── docker-compose.yml
+```
+
+Business modules reside inside `apps/api/app/modules`. The ML directory is separate but exposes explicit versioned interfaces such as:
+
+- Feature extraction requests and responses.
+- Model inference requests and responses.
+- Model metadata and calibration reports.
+- Approved model registration and promotion records.
+
+The backend should not import ML-training internals. It should consume versioned model artifacts or use a clearly documented ML service interface.
+
+---
+
+## 3. Dual Independent 5-Minute Predictions
+
+Every completed 5-minute candle produces two independent prediction records:
+
+1. **Underlying next-candle prediction**
+   - Instrument: NIFTY 50, BANK NIFTY or SENSEX.
+   - Direction: `GREEN`, `RED` or `NEUTRAL`.
+   - Calibrated probability.
+   - Evidence strength.
+   - Data-quality status.
+   - Sample size.
+   - Validation period.
+   - Model and feature versions.
+
+2. **Selected option-premium next-candle prediction**
+   - Exact option symbol, expiry and strike.
+   - Direction: `GREEN`, `RED` or `NEUTRAL`.
+   - Calibrated probability.
+   - Evidence strength.
+   - Data-quality status.
+   - Sample size.
+   - Validation period.
+   - Model and feature versions.
+
+### Processing Flow After Candle Completion
+
+```mermaid
+sequenceDiagram
+    participant Scheduler
+    participant Market as Market Data Gateway
+    participant Quality as Data Quality
+    participant Features as Feature Builder
+    participant Underlying as Underlying Model
+    participant Option as Option Model
+    participant Trade as Trade Intelligence
+    participant Audit as Audit Store
+
+    Scheduler->>Market: Detect completed 5-minute candle
+    Market->>Quality: Validate freshness, completeness and gaps
+    Quality-->>Market: Accepted or rejected
+    Market->>Features: Build point-in-time snapshot
+    Features->>Underlying: Generate independent prediction
+    Features->>Option: Generate independent premium prediction
+    Underlying-->>Trade: Underlying result
+    Option-->>Trade: Premium result
+    Trade->>Trade: Evaluate entry or existing position
+    Trade->>Audit: Save immutable decision snapshot
+    Audit-->>Trade: Confirmation
+```
+
+### Required Data Safeguards
+
+Before prediction generation:
+
+- Verify candle closure.
+- Confirm no missing bars or stale timestamps.
+- Verify option-chain freshness.
+- Validate bid-ask spread and option volume.
+- Check provider consistency.
+- Reject or downgrade the analysis if required data is absent.
+
+If processing fails, OMNEX records `UNAVAILABLE` rather than fabricating a prediction. No BUY or EXIT decision may be created from stale or incomplete evidence.
+
+Underlying and option directions are evaluated independently. An underlying `GREEN` result does not guarantee an option premium increase, because strike, implied volatility, gamma, theta, spread and liquidity can dominate short-term price behaviour.
+
+---
+
+## 4. Entry and Position Management
+
+The decision types are divided into mutually exclusive workflows.
+
+### New Entry Decisions
+
+- `BUY CALL`
+- `BUY PUT`
+- `WAIT`
+- `NO TRADE`
+
+### Existing Position Decisions
+
+- `HOLD`
+- `EXIT`
+
+### Entry Rules
+
+An entry is eligible only if:
+
+- Market data is fresh and complete.
+- Liquidity and bid-ask spread meet configured limits.
+- Risk and position size are within user limits.
+- Entry, stop-loss and targets produce sufficient risk/reward.
+- The expected option behaviour is supported independently by evidence.
+- The setup passes invalidation and event-risk checks.
+
+### Position-Management Rules
+
+Existing positions require a separate evaluation:
+
+- Stop-loss or invalidation: possible `EXIT`.
+- Adverse premium movement alone: not automatically an `EXIT`.
+- Underlying `RED` prediction alone: not automatically an `EXIT`.
+- Red underlying prediction combined with weakened position thesis and threshold breach: exit review.
+- Liquidity or spread deterioration: possible protective `EXIT`.
+- Position still within stop-loss, liquidity, invalidation and risk limits: `HOLD`.
+- Target reached or materially exceeded: exit evaluation based on strategy rules.
+
+Stop-loss, invalidation, liquidity and position-risk limits override model direction predictions.
+
+---
+
+## 5. Trade Intelligence and Explainability
+
+The engine evaluates:
+
+- News and event intelligence.
+- Technical indicators and market structure.
+- Fundamental and macro context.
+- Candlestick patterns.
+- Options-chain positioning.
+- Volatility and Greeks.
+- Sentiment and macro indicators.
+- Historical similar-setup performance.
+- User-specific risk limits.
+
+### Required Explanation Sections
+
+1. Trade Summary.
+2. Why OMNEX Recommends This Decision.
+3. Technical Analysis.
+4. Candlestick and Price Action.
+5. News and Events.
+6. Fundamental Analysis.
+7. Options Intelligence.
+8. Market Sentiment.
+9. Risk and Invalidation.
+10. Supporting vs Contradictory Evidence.
+11. Historical Performance of Similar Setups.
+12. Data Sources and Model Information.
+
+No recommendation may omit:
+
+- Instrument and exact option contract.
+- Entry zone or existing-position context.
+- Stop-loss and targets.
+- Risk/reward ratio.
+- Quantity and maximum estimated loss.
+- Underlying next-candle prediction.
+- Option-premium next-candle prediction.
+- Supporting and contradictory evidence.
+- Invalidating conditions.
+- Data timestamps and provenance.
+- Model and strategy versions.
+
+---
+
+## 6. Evidence and Probability Governance
+
+OMNEX must distinguish:
+
+- Verified market facts.
+- Reconstructed or provider-derived values.
+- Model interpretations.
+- Missing information.
+- Conflicting reports.
+
+Model probabilities must:
+
+- Be calibrated against out-of-sample historical results.
+- Include a validation period and sample size.
+- Report the relevant market regime.
+- Be maintained independently for underlying and option-premium models.
+- Be separate from evidence strength.
+
+Evidence strength describes the combined reliability and agreement of supporting data. It must not be presented as model probability or arbitrarily generated confidence.
+
+---
+
+## 7. News and Data Provenance
+
+Every news item retains:
+
+- Source.
+- Headline.
+- Publication timestamp.
+- Retrieval timestamp.
+- Link when available.
+- Relevance score.
+- Sentiment classification.
+- Deduplication and conflict status.
+
+OMNEX must detect stale, duplicated and conflicting information. When reliable news is unavailable, it must clearly state the limitation rather than invent context.
+
+---
+
+## 8. Learning Hub Governance
+
+The Learning Hub evaluates four separate dimensions:
+
+1. **Prediction accuracy**
+   - Underlying direction.
+   - Option-premium direction.
+   - Calibration error.
+   - Performance by market regime.
+
+2. **Decision quality**
+   - Was the entry or position decision appropriate?
+   - Was a missed trade statistically missed or correctly rejected?
+   - Was `NO TRADE` or `WAIT` justified?
+
+3. **Execution quality**
+   - Entry realism.
+   - Stop-loss realism.
+   - Target realism.
+   - Fill quality.
+   - Spread and slippage impact.
+
+4. **Profitability**
+   - Gross P&L.
+   - Transaction costs.
+   - Net P&L.
+   - Maximum adverse and favorable excursion.
+   - Results by setup and contract expiry.
+
+Learning must include:
+
+- Wins.
+- Losses.
+- Missed opportunities.
+- Rejected trades.
+- Rejected trades evaluated using realistic hypothetical execution.
+
+Missed opportunities and rejected trades must not be labelled as failures solely because the hypothetical outcome was profitable. Their quality must be judged against liquidity, risk limits, event risk and available evidence at the time.
+
+### Model Promotion Governance
+
+- Run candidate models in shadow or backtest mode.
+- Require walk-forward validation.
+- Compare candidate models against the active model.
+- Define minimum sample and stability requirements.
+- Never automatically promote a model after a small sample or single result.
+- Require manual approval.
+- Record reviewer, approval time and model manifest.
+- Maintain an active-model registry.
+- Provide immediate rollback to a previously approved model.
+
+---
+
+## 9. Realistic Paper Trading
+
+Paper trading must simulate:
+
+- Brokerage.
+- Securities transaction tax.
+- Exchange and clearing charges.
+- GST and statutory charges.
+- Bid-ask spread.
+- Market and limit slippage.
+- Liquidity and available volume.
+- Partial fills.
+- Contract selection.
+- Expiry and intraday/positional risk.
+
+The paper-execution engine should use point-in-time option-chain data rather than assume fills at the last-traded premium.
+
+Rejected trades must receive a hypothetical execution:
+
+- Entry simulated using spread, volume and slippage assumptions.
+- Stop-loss and targets simulated realistically.
+- Brokerage and statutory charges included.
+- P&L compared with actual available market outcomes.
+- Results retained separately from live or paper position outcomes.
+
+Paper-trading performance must not be presented as the performance of real brokerage or guaranteed live execution.
+
+---
+
+## 10. Database Entities
+
+Initial PostgreSQL entities:
+
+### Identity and Risk
+- `users`
+- `roles`
+- `permissions`
+- `user_sessions`
+- `mfa_credentials`
+- `mfa_challenges`
+- `user_risk_profiles`
+- `paper_accounts`
+- `audit_logs`
+
+### Instruments and Market Data
+- `instruments`
+- `option_contracts`
+- `expiries`
+- `exchange_calendars`
+- `market_bars`
+- `underlying_snapshots`
+- `option_chain_snapshots`
+- `data_sources`
+- `data_ingestion_runs`
+- `data_quality_events`
+
+### Analysis
+- `indicator_snapshots`
+- `candle_pattern_observations`
+- `fundamental_snapshots`
+- `macro_indicators`
+- `news_items`
+- `news_relevance`
+- `sentiment_snapshots`
+- `market_regimes`
+
+### Predictions
+- `underlying_predictions`
+- `option_premium_predictions`
+- `prediction_features`
+- `prediction_outcomes`
+- `calibration_results`
+
+### Trade Intelligence
+- `analysis_runs`
+- `trade_recommendations`
+- `trade_evidence`
+- `contradictory_evidence`
+- `trade_rejections`
+- `risk_calculations`
+- `entry_decisions`
+- `position_decisions`
+- `invalidation_events`
+
+### Paper Trading
+- `paper_orders`
+- `paper_fills`
+- `paper_positions`
+- `paper_transactions`
+- `paper_cost_breakdowns`
+- `hypothetical_rejected_trades`
+
+### Audit and Replay
+- `decision_snapshots`
+- `snapshot_manifests`
+- `model_versions`
+- `feature_versions`
+- `strategy_versions`
+- `immutable_decision_events`
+- `backtest_runs`
+- `backtest_trades`
+- `walk_forward_windows`
+- `model_promotion_requests`
+- `model_promotion_approvals`
+
+PostgreSQL row-level security, ownership columns and backend authorization must enforce user isolation. Shared market data is public within the application; accounts, positions, risk settings and credentials remain isolated.
+
+---
+
+## 11. Security Architecture
+
+### Authentication
+- MFA for sensitive accounts.
+- Short-lived access sessions.
+- Revocable refresh sessions.
+- Secure cookie configuration.
+- Session rotation after login and privilege changes.
+- Login anomaly and brute-force controls.
+
+### Web Security
+- CSRF protection for state-changing cookie-authenticated requests.
+- Strict CORS configuration.
+- Security headers.
+- Rate limiting.
+- Input and output validation.
+- Protected administrative and model-promotion workflows.
+
+### Secrets and Encryption
+- Broker credentials stored only on the backend.
+- Application secrets stored in an encrypted secret provider or environment-specific secret store.
+- Encryption for sensitive database fields.
+- TLS for data in transit.
+- Encrypted backups.
+- Secret rotation with revocation support.
+- Secrets and credential-bearing payloads excluded from logs and audit snapshots.
+
+### Database Security
+- PostgreSQL row-level security.
+- Least-privilege application database roles.
+- Separate migration and runtime roles where practical.
+- User/workspace ownership enforced in queries.
+- Audit logging for sensitive operations.
+- Periodic access review and key rotation.
+
+---
+
+## 12. Broker, Market and Regulatory Boundaries
+
+### Pre-Production Dependencies
+
+Before live data or broker integration:
+
+- Broker API licensing and contractual review.
+- Market-data exchange and redistribution permissions.
+- NSE/BSE/NIFTY/BANK NIFTY data distribution rights.
+- SEBI regulatory classification of OMNEX's role.
+- Investment-advice and research-analyst requirements.
+- Data consent, retention and deletion obligations.
+- Cybersecurity and business continuity requirements.
+- Risk-disclosure and suitability requirements.
+
+A disclaimer alone does not make recommendation generation or data sharing compliant. Compliance must be validated before the relevant capability is enabled.
+
+OMNEX will have no real-money order placement during initial development and should not be represented as an automated advisory or guaranteed-profit system.
+
+---
+
+## 13. Technical Risks
+
+| Risk | Mitigation |
+|---|---|
+| Independent predictions conflict | Preserve both outputs and explain disagreement |
+| RED prediction is misused as an exit signal | Separate entry and position-management state machines |
+| Stale option chain | Data freshness checks and NO TRADE fallback |
+| Illiquid option | Liquidity thresholds and spread limits |
+| Model overfitting | Walk-forward validation and purged backtests |
+| Automatic model drift | Candidate-only mode and manual promotion |
+| Unrealistic paper fills | Spread, slippage and partial-fill simulation |
+| News unavailable | Explicit evidence gap and WAIT/NO TRADE safeguards |
+| Small-sample model replacement | Minimum sample and stability requirements |
+| Broker credential exposure | Backend-only storage and secret rotation |
+| User data exposure | MFA, sessions, RLS and authorization controls |
+
+---
+
+## 14. Revised Development Roadmap
+
+### Phase 1 — Foundation
+- FastAPI modular monolith.
+- Next.js application.
+- PostgreSQL.
+- MFA and secure sessions.
+- Mock market data.
+- Simple scheduler.
+- Audit foundation.
+
+### Phase 2 — Market and Evidence Modules
+- 5-minute candle handling.
+- Technical and candle analysis.
+- Options-chain analytics.
+- News and event provenance.
+- Fundamental, macro and sentiment modules.
+- Data-quality checks.
+
+### Phase 3 — Dual Prediction and Trade Intelligence
+- Independent underlying and option-premium models.
+- Probability calibration.
+- Entry decision engine.
+- Existing-position management engine.
+- Explainability payload and UI.
+- Risk and no-trade safeguards.
+
+### Phase 4 — Realistic Paper Trading
+- Brokerage and tax simulation.
+- Spread, slippage and liquidity simulation.
+- Full paper position lifecycle.
+- Hypothetical rejected-trade evaluation.
+
+### Phase 5 — Backtesting and Replay
+- Point-in-time replay.
+- Walk-forward validation.
+- Prediction and decision outcome stores.
+- Immutable recommendation snapshots.
+
+### Phase 6 — Learning Governance
+- Candidate model registry.
+- Calibration and setup-performance reports.
+- Manual model promotion and rollback.
+- Regime and execution-quality analysis.
+
+### Phase 7 — Controlled Production
+- Licensed market data.
+- Broker read-only integration.
+- Redis/task queue only if workload requires them.
+- Compliance and security approval.
+- Production monitoring and incident controls.
+
+---
+
+# Summary of Changes
+
+- Added independent underlying and option-premium predictions after every completed 5-minute candle.
+- Added calibrated probability, evidence strength and validation metadata to both predictions.
+- Added the complete candle-completion processing and data-freshness flow.
+- Split new entry decisions from existing position-management decisions.
+- Added `WAIT` and `NO TRADE` while retaining `HOLD` and `EXIT`.
+- Defined rules preventing a red next-candle prediction alone from causing EXIT.
+- Confirmed that stop-loss, invalidation, liquidity and risk limits have priority.
+- Expanded Learning Hub metrics to separately cover prediction accuracy, decision quality, execution quality and profitability.
+- Added missed-opportunity and rejected-trade learning.
+- Added candidate models, walk-forward validation, manual promotion approval and rollback.
+- Added realistic paper-trading costs, spread, slippage, liquidity and partial fills.
+- Added hypothetical execution evaluation for rejected trades.
+- Simplified initial infrastructure to PostgreSQL plus a basic worker/scheduler.
+- Made Redis and dedicated queues explicitly optional future additions.
+- Moved business modules inside the FastAPI application structure.
+- Kept ML pipelines separate with a clearly defined backend interface.
+- Added MFA, secure sessions, CSRF protection, encryption and secret rotation.
+- Added PostgreSQL row-level security and user isolation.
+- Expanded broker, market-data and SEBI compliance dependencies.
+
+This revised proposal is ready for review and approval.

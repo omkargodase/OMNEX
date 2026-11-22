@@ -1,0 +1,519 @@
+# OMNEX — Initial Architecture Proposal
+
+This proposal covers the initial architecture only. It does not modify any project files.
+
+## 1. Architecture Style
+
+Use a **modular monolith**:
+
+- One deployable backend application.
+- Clearly separated modules with internal APIs.
+- Independent domain models and database schemas.
+- Infrastructure for later extraction into services, without premature microservices.
+
+```mermaid
+flowchart TB
+    UI[Next.js Trading Terminal]
+
+    subgraph Backend[FastAPI Modular Monolith]
+        Auth[Identity & Access]
+        Data[Market Data Gateway]
+        News[News & Event Intelligence]
+        TA[Technical & Price Action]
+        Fund[Fundamental & Macro]
+        Opt[Options Intelligence]
+        Trade[Trade Intelligence Engine]
+        Explain[Explainability Engine]
+        Risk[Risk Engine]
+        Replay[Backtesting & Replay]
+        Learning[Learning Hub]
+        Audit[Audit & Data Quality]
+    end
+
+    DB[(PostgreSQL)]
+    Cache[(Redis)]
+    MQ[Task Queue]
+    Market[Mock and Live Data Adapters]
+    NewsSrc[News Providers]
+    Broker[Broker APIs - Backend Only]
+    ML[Python ML Pipelines]
+
+    UI --> Auth
+    UI --> Backend
+    Backend --> DB
+    Backend --> Cache
+    Backend --> MQ
+    Backend --> ML
+    Data --> Market
+    News --> NewsSrc
+    Auth --> Broker
+    MQ --> Replay
+    MQ --> Learning
+```
+
+---
+
+## 2. Core Architectural Principles
+
+1. **Data provenance is mandatory**
+   - Every price, indicator, news item and fundamental value must retain source and timestamps.
+   - Mock data must always be marked as mock.
+
+2. **Recommendations are explainable decisions**
+   - Every recommendation must reference evidence, contradictory evidence, risks and invalidation conditions.
+   - The decision engine must never emit a recommendation without an explanation payload.
+
+3. **No-trade is a valid and preferred outcome**
+   - WAIT or NO TRADE is mandatory for stale data, poor liquidity, insufficient risk/reward or position risk violations.
+
+4. **Predictions and execution are evaluated separately**
+   - Underlying prediction accuracy.
+   - Option-premium prediction accuracy.
+   - Decision appropriateness.
+   - Entry, stop-loss and target realism.
+   - Trade profitability.
+
+5. **Security and isolation from the beginning**
+   - Separate broker credentials and user portfolio data.
+   - Tenant/user ID on every sensitive record.
+   - No real-money order placement in the initial platform.
+
+6. **Replayability**
+   - Every recommendation contains an immutable audit snapshot.
+   - Past decisions can be replayed using the data and model versions originally available.
+
+---
+
+## 3. Repository Structure
+
+```text
+omnex/
+├── apps/
+│   ├── web/                 # Next.js application
+│   └── api/                 # FastAPI modular monolith
+├── packages/
+│   ├── contracts/           # Shared API schemas
+│   └── ui/                  # Shared UI components
+├── modules/
+│   ├── identity/
+│   ├── market_data/
+│   ├── news/
+│   ├── technical/
+│   ├── fundamental/
+│   ├── options/
+│   ├── sentiment/
+│   ├── trade_intelligence/
+│   ├── explainability/
+│   ├── risk/
+│   ├── backtesting/
+│   ├── learning/
+│   └── audit/
+├── ml/
+│   ├── features/
+│   ├── training/
+│   ├── evaluation/
+│   ├── calibration/
+│   └── registry/
+├── infrastructure/
+│   ├── docker/
+│   ├── postgres/
+│   └── observability/
+├── tests/
+│   ├── api/
+│   ├── frontend/
+│   ├── integration/
+│   └── regression/
+├── docs/
+│   ├── architecture/
+│   ├── compliance/
+│   ├── api/
+│   └── model-cards/
+└── docker-compose.yml
+```
+
+A monorepo is suitable because the frontend and backend can share contracts and be developed together.
+
+---
+
+## 4. Major Modules
+
+### Identity and Access
+- Authentication and role management.
+- Strict user and workspace isolation.
+- Future support for RBAC and broker-linked accounts.
+- Password, token and session lifecycle management.
+
+### Market Data Gateway
+- Normalizes provider-specific data.
+- Supports mock, delayed and live adapters.
+- Tracks provider, timestamps and retrieval timestamps.
+- Checks stale data, gaps and feed status.
+
+### News and Event Intelligence
+- Retrieves relevant market, company and economic news.
+- Deduplicates headlines and detects stale or conflicting reports.
+- Produces normalized bullish, bearish, neutral or uncertain classifications.
+- Preserves source, headline, publication time, retrieval time and link.
+- Clearly reports “news unavailable” instead of inventing context.
+
+### Technical and Candlestick Analysis
+- Computes EMA 9, 20, 50 and 200.
+- Computes VWAP, RSI, MACD, Supertrend, ATR and Bollinger Bands.
+- Detects trends, support/resistance, volume confirmation and market structure.
+- Detects candlestick patterns with:
+  - Pattern strength.
+  - Confirmation status.
+  - Invalidation conditions.
+  - Volume and trend context.
+
+Candlestick patterns must never be classified merely from a static shape.
+
+### Fundamental and Macro Analysis
+- Stock revenue, earnings, profitability, debt and valuation.
+- Sector performance and relative strength.
+- NIFTY, BANK NIFTY and SENSEX constituent and weighting data.
+- RBI policy, inflation, budget releases and macroeconomic indicators.
+- Corporate actions and earnings relevance.
+
+Company valuation metrics must never be presented as company-equivalent metrics for an index.
+
+### Options Intelligence
+- Call/Put open interest and change in OI.
+- Put-call ratio and implied volatility.
+- Strike-wise positioning.
+- Delta, Gamma, Theta and Vega.
+- Bid-ask spread, volume and liquidity.
+- Expiry risk and contract suitability.
+
+### Trade Intelligence Engine
+Produces exactly one decision:
+
+- `BUY CALL`
+- `BUY PUT`
+- `HOLD`
+- `EXIT`
+- `WAIT`
+
+It evaluates technical, options, news, fundamentals, sentiment and risk before a decision is released.
+
+### Explainability Engine
+Produces an accessible retail-trader explanation with complete technical provenance.
+
+Required sections:
+1. Trade Summary.
+2. Why OMNEX Recommends This Trade.
+3. Technical Analysis.
+4. Candlestick and Price Action.
+5. News and Events.
+6. Fundamental Analysis.
+7. Options Intelligence.
+8. Market Sentiment.
+9. Risk and Invalidation.
+10. Supporting vs Contradictory Evidence.
+11. Similar Historical Setups.
+12. Data Sources and Model Information.
+
+### Risk Engine
+- Computes entry zone, stop-loss and targets.
+- Computes risk/reward.
+- Applies user risk limits.
+- Calculates contract quantity.
+- Estimates maximum loss including transaction costs.
+- Rejects excessive position, spread or event risk.
+
+### Backtesting and Replay
+- Walk-forward validation.
+- Point-in-time historical data.
+- Full market-data replay.
+- Event and model-version replay.
+- Prediction and decision-quality evaluation.
+
+### Learning Hub
+- Compares predictions against realized outcomes.
+- Maintains separate metrics for prediction and profitability.
+- Detects regime-specific performance.
+- Supports probability calibration and model governance.
+
+### Audit Module
+Stores immutable, append-only decision snapshots and complete audit history.
+
+---
+
+## 5. Prediction and Decision Contracts
+
+A 5-minute prediction should contain:
+
+```json
+{
+  "instrument": "NIFTY",
+  "horizon": "5m",
+  "prediction": "GREEN",
+  "model_probability": 0.63,
+  "evidence_strength": "MODERATE",
+  "sample_size": 1240,
+  "validation_period": {
+    "from": "2024-01-01",
+    "to": "2025-06-30"
+  },
+  "market_regime": "TRENDING_VOLATILE",
+  "data_quality": "VERIFIED",
+  "model_version": "nifty-next-candle-v1.0",
+  "feature_version": "features-v1.2",
+  "created_at": "2026-11-22T10:15:00+05:30"
+}
+```
+
+The predicted direction must not be confused with a confidence score or profit guarantee.
+
+Likewise, a trade recommendation should reference:
+
+- Exact underlying and option contract.
+- Entry or entry zone.
+- Stop-loss and targets.
+- Risk/reward ratio.
+- Quantity and maximum loss.
+- Next-candle predictions.
+- Reasons and contradictory risks.
+- Invalidation conditions.
+- Data timestamps and source attribution.
+- Model and strategy versions.
+
+---
+
+## 6. Initial Database Entities
+
+### Core Security and Identity
+- `users`
+- `roles`
+- `permissions`
+- `user_sessions`
+- `audit_logs`
+
+### Instruments and Market Data
+- `instruments`
+- `option_contracts`
+- `expiries`
+- `market_bars`
+- `underlying_snapshots`
+- `options_chain_snapshots`
+- `exchange_calendars`
+
+### Data Provenance
+- `data_sources`
+- `provider_connections`
+- `data_ingestion_runs`
+- `data_quality_events`
+
+### Analysis
+- `indicator_snapshots`
+- `candle_pattern_observations`
+- `fundamental_snapshots`
+- `macro_indicators`
+- `news_items`
+- `news_relevance`
+- `sentiment_snapshots`
+
+### Trade Intelligence
+- `analysis_runs`
+- `prediction_results`
+- `trade_recommendations`
+- `trade_decision_evidence`
+- `trade_rejections`
+- `risk_calculations`
+- `market_regimes`
+
+### Audit and Replay
+- `decision_snapshots`
+- `snapshot_evidence_links`
+- `data_snapshot_manifest`
+- `model_versions`
+- `strategy_versions`
+- `feature_versions`
+- `immutable_decision_events`
+
+### Paper Trading
+- `paper_accounts`
+- `paper_positions`
+- `paper_orders`
+- `paper_fills`
+- `paper_transactions`
+- `paper_portfolios`
+
+### Learning and Backtesting
+- `backtest_runs`
+- `backtest_trades`
+- `prediction_outcomes`
+- `trade_outcomes`
+- `calibration_bins`
+- `setup_performance`
+- `walk_forward_windows`
+
+Every sensitive table should include `user_id` or workspace ownership. Market data can be shared, while users, portfolios and configurations remain isolated.
+
+---
+
+## 7. Market Data Strategy
+
+### Initial Development
+- Mock Indian-market datasets.
+- Clearly displayed MOCK badge and mock timestamps.
+- Synthetic or replayed options chains.
+- No live-looking UI labels.
+
+### Production Readiness
+- Replaceable provider adapters.
+- Exchange/NSE licensing verification.
+- Delayed data where licensing does not permit live distribution.
+- Circuit-breakers and stale-feed detection.
+- Never fail over silently to stale or mock data.
+
+---
+
+## 8. ML Architecture
+
+Use scikit-learn and XGBoost with:
+
+- Time-series feature generation.
+- Point-in-time joins.
+- Purged walk-forward validation.
+- Probability calibration.
+- Model version registration.
+- Regime-aware evaluation.
+- SHAP or equivalent explanatory feature attribution where appropriate.
+
+Models must:
+- Separate model probability from evidence strength.
+- Produce calibrated validation metrics.
+- Record sample size and validation period.
+- Report missing features rather than substituting invented values.
+- Include a model card describing intended use and limitations.
+
+---
+
+## 9. API Boundary
+
+Recommended REST APIs:
+
+- `GET /market/instruments`
+- `GET /market/options-chain`
+- `GET /analysis/{instrument}`
+- `GET /trade-intelligence/{instrument}`
+- `GET /trade-intelligence/{run-id}/explanation`
+- `POST /paper/orders`
+- `GET /backtests`
+- `GET /learning/setup-performance`
+- `GET /audit/decisions/{run-id}`
+
+Use asynchronous jobs for backtests, model inference and replay.
+
+---
+
+## 10. Security and Risk
+
+### Security
+- JWT/session tokens with short expiry.
+- Argon2 or modern password hashing.
+- Backend-only broker credentials.
+- Encrypted secrets and key rotation.
+- HTTPS and strict CORS.
+- Rate limiting and brute-force protection.
+- Role-based authorization.
+- Full audit trail for sensitive actions.
+- Broker credentials excluded from logs and snapshots.
+
+### No-Trade Safeguards
+- Reject stale or incomplete market snapshots.
+- Reject illiquid or excessively spread contracts.
+- Reject positions exceeding configured risk limits.
+- Reject setups with insufficient risk/reward.
+- WAIT before or during high-impact scheduled events.
+- Require contradictory evidence to be visible.
+
+---
+
+## 11. Compliance and Regulatory Dependencies
+
+Compliance requirements must be validated by qualified advisers:
+
+- Broker and exchange API licensing.
+- Market-data redistribution rights.
+- Terms for displaying delayed or live market data.
+- KYC and account-linking implications.
+- India investment-advisory classification.
+- SEBI and exchange compliance requirements.
+- Clear disclaimers that OMNEX is research-only.
+- User suitability and risk-disclosure mechanisms.
+- Data retention and privacy obligations.
+- Auditability of model outputs and recommendations.
+
+Before live deployment, position OMNEX explicitly as **decision-support software**, not guaranteed advisory or automated trading.
+
+---
+
+## 12. Technical Risks
+
+| Risk | Mitigation |
+|---|---|
+| Stale or inconsistent provider data | Data freshness policies, quality checks and no-trade fallback |
+| Illiquid option contracts | Liquidity thresholds, bid-ask validation and contract scoring |
+| AI hallucinated explanations | Structured evidence schemas and hard provenance checks |
+| Model overfitting | Walk-forward validation and purged time-series testing |
+| Index-fundamental misinterpretation | Instrument-aware evidence routing |
+| Event context changing outcomes | Timestamped event snapshots and news replay |
+| Provider outage | Provider status monitoring and explicit degraded-mode UI |
+| Credential leakage | Backend-only secrets and no credential-bearing APIs |
+| User data exposure | Tenant isolation and row-level authorization |
+| Mock/live data confusion | Unambiguous environment, watermark and provenance labels |
+
+---
+
+## 13. Phased Development Roadmap
+
+### Phase 1 — Foundation
+- Next.js, FastAPI and PostgreSQL scaffolding.
+- Authentication and data isolation.
+- Mock market-data adapters.
+- Audit infrastructure.
+- Basic instrument and option-chain models.
+
+### Phase 2 — Market Intelligence
+- Candlesticks and technical indicators.
+- Mock news and event feeds.
+- Sentiment and macro evidence.
+- Data-quality and freshness checks.
+- Options-chain analytics.
+
+### Phase 3 — Trade Intelligence
+- Trade decision engine.
+- Explainability payload and UI.
+- Risk and no-trade safeguards.
+- Immutable decision snapshots.
+
+### Phase 4 — Paper Trading
+- Paper order lifecycle.
+- Position and P&L tracking.
+- Entry/stop/target evaluation.
+- Transaction-cost simulation.
+
+### Phase 5 — Backtesting
+- Walk-forward engine.
+- Setup replay.
+- Calibration reporting.
+- Historical performance evaluation.
+
+### Phase 6 — Learning
+- Prediction outcome comparison.
+- Execution-quality metrics.
+- Model and strategy performance.
+- Feedback-driven retraining governance.
+
+### Phase 7 — Controlled Production
+- Real or delayed licensed data.
+- Broker read-only integrations.
+- Security testing.
+- Compliance review.
+- Monitoring and incident procedures.
+
+**Recommended rule:** Do not add live broker access or real-money order placement until security, licensing and compliance reviews are complete.
+
+Please approve this architecture so we can proceed to the implementation planning or detailed module design.

@@ -1,0 +1,1659 @@
+# OMNEX — Detailed Implementation Plan
+
+No application code or project files will be created until this plan is reviewed and approved.
+
+## 1. Module-by-Module Implementation Plan
+
+### A. Shared Platform Foundation
+
+**Responsibilities**
+
+- FastAPI application bootstrap.
+- Configuration management.
+- PostgreSQL session management.
+- Pydantic contracts.
+- Structured logging and request tracing.
+- Error handling.
+- Alembic migrations.
+- Dependency injection.
+- Feature flags.
+- Environment separation: mock, test and production.
+
+**Rules**
+
+- Use UTC for stored timestamps.
+- Expose Indian market timestamps with `Asia/Kolkata` offsets.
+- Never expose credentials or database internals.
+- Mock data must carry:
+  - `data_origin: MOCK`
+  - Mock source name.
+  - Explicit mock timestamps.
+
+**Completion criteria**
+
+- API boots through Docker Compose.
+- Configuration changes do not require code edits.
+- Database migrations are reproducible.
+- Every request has a trace ID.
+- Tests run without external providers.
+
+---
+
+### B. Identity and Security Module
+
+**Responsibilities**
+
+- User registration and authentication.
+- MFA.
+- Session creation and rotation.
+- Refresh-session revocation.
+- CSRF protection for cookie-authenticated state changes.
+- Role and permission enforcement.
+- Password reset and account-security events.
+- PostgreSQL row-level security integration.
+
+**Initial security rules**
+
+- Use short-lived access sessions.
+- Store refresh sessions as hashed or otherwise opaque values.
+- Rotate sessions after privilege changes.
+- Implement MFA for sensitive actions.
+- Require re-authentication for model promotion and broker configuration.
+- Apply ownership filters through both application authorization and database RLS.
+
+**Completion criteria**
+
+- Unauthorized requests receive no protected data.
+- MFA challenge and recovery flows are testable.
+- Session theft does not create persistent elevated access.
+- RLS prevents cross-user access even if application filtering fails.
+
+---
+
+### C. Market Data Gateway
+
+**Responsibilities**
+
+- Instrument and exchange-calendar data.
+- 5-minute OHLCV bars.
+- Options-chain snapshots.
+- Provider health.
+- Data provenance.
+- Freshness, completeness and consistency checks.
+
+**Initial implementation**
+
+- Mock provider adapter.
+- Provider-neutral domain interfaces.
+- Fixed, deterministic fixtures for tests.
+- Replayable historical mock data.
+
+**Data-quality states**
+
+- `FRESH`
+- `DELAYED`
+- `STALE`
+- `INCOMPLETE`
+- `CONFLICTING`
+- `UNAVAILABLE`
+
+A prediction can proceed only with the required fields in `FRESH` or explicitly accepted `DELAYED` state.
+
+**Completion criteria**
+
+- The system identifies stale candles and stale option chains.
+- Mock/live data cannot be confused.
+- Provider timestamps differ from processing timestamps.
+- Snapshot reconstruction is reproducible.
+
+---
+
+### D. News and Event Intelligence
+
+**Responsibilities**
+
+- News ingestion.
+- Source and relevance tracking.
+- Deduplication.
+- Conflict detection.
+- Economic-calendar and corporate-event tracking.
+- Event-risk classification.
+
+**Initial implementation**
+
+- Mock and synthetic providers only.
+- Required news fields are enforced.
+- Missing news is reported as unavailable evidence.
+
+**Completion criteria**
+
+- News records retain every provenance field.
+- Duplicate headlines are suppressed.
+- Stale and conflicting items are labelled.
+- The UI cannot generate unsupported news explanations.
+
+---
+
+### E. Technical Analysis Module
+
+**Responsibilities**
+
+- EMA 9, 20, 50 and 200.
+- VWAP.
+- RSI.
+- MACD.
+- Supertrend.
+- ATR.
+- Bollinger Bands.
+- Volume and market breadth.
+- Trend, volatility and market structure.
+- Support, resistance and retest detection.
+
+**Completion criteria**
+
+- Every value has a calculation timestamp and candle boundary.
+- Indicator warm-up periods are explicit.
+- Missing bars produce missing features, not extrapolated values.
+- Technical output is replayable.
+
+---
+
+### F. Candlestick and Price-Action Module
+
+**Responsibilities**
+
+- Engulfing patterns.
+- Hammer and shooting star.
+- Doji.
+- Morning and evening stars.
+- Breakout and breakdown.
+- Retest and rejection candles.
+- False-breakout assessment.
+
+Each observation must include:
+
+- Pattern name.
+- Pattern strength.
+- Confirmation status.
+- Confirmation evidence.
+- Invalidation condition.
+- First detected timestamp.
+- Related candle range.
+- Calculated method version.
+
+Patterns must not be generated from shape alone.
+
+---
+
+### G. Fundamental and Macro Module
+
+**Responsibilities**
+
+- Stock-level revenue, earnings, debt and valuation.
+- Sector performance.
+- Constituent fundamentals and weighting.
+- RBI and inflation releases.
+- Budget and economic releases.
+- USD/INR, crude oil and relevant global indices.
+- Corporate actions.
+
+Instrument-aware routing is mandatory:
+
+- Individual-stock metrics apply to stocks.
+- Index constituent weightings apply to indices.
+- Company earnings do not create an index valuation profile.
+
+---
+
+### H. Options Intelligence Module
+
+**Responsibilities**
+
+- Call/Put OI.
+- Change in OI.
+- Put-call ratio.
+- IV percentile.
+- Greeks.
+- Strike-wise positioning.
+- Spread and liquidity.
+- Volume.
+- Expiry risk.
+- Contract selection.
+
+**Contract-selection rules**
+
+- Reject expired and near-expiry contracts unless explicitly suitable.
+- Penalize excessive bid-ask spread.
+- Penalize low visible or average volume.
+- Reject stale or incomplete chain snapshots.
+- Evaluate partial liquidity, not just the last trade.
+
+---
+
+### I. Market Sentiment Module
+
+**Responsibilities**
+
+- India VIX.
+- GIFT NIFTY.
+- Relevant US and Asian indices.
+- USD/INR.
+- Crude oil.
+- Market breadth.
+- Reliable institutional activity.
+
+The module must record which feeds are unavailable and must not substitute one market as a proxy unless explicitly configured and documented.
+
+---
+
+### J. Explainability Module
+
+**Responsibilities**
+
+- Converts verified evidence and model results into the retail-facing view.
+- Separates facts, interpretations and missing evidence.
+- Requires evidence for every recommendation.
+- Prevents unsupported statement generation.
+
+The explanation payload must support all 12 required UI sections.
+
+---
+
+### K. Trade Intelligence Module
+
+**Responsibilities**
+
+- Coordinates dual predictions.
+- Enforces trade rejection.
+- Evaluates entry and existing positions separately.
+- Generates the audit snapshot.
+- Coordinates the Explainability Engine.
+
+Entry and position engines must operate as separate state machines.
+
+---
+
+### L. Risk Engine
+
+**Responsibilities**
+
+- Entry zone.
+- Stop-loss.
+- Targets.
+- Risk/reward.
+- Quantity under user limits.
+- Maximum estimated loss.
+- Transaction costs.
+- Spread and slippage estimates.
+- Portfolio exposure.
+- Partial-exit size.
+
+Risk validation must occur before entry and repeatedly for existing positions.
+
+---
+
+### M. Paper Trading Module
+
+**Responsibilities**
+
+- Realistic paper fills.
+- Position tracking.
+- Partial fills.
+- Cost accounting.
+- Hypothetical rejected-trade execution.
+- Entry and stop/target simulation.
+
+Required cost components:
+
+- Brokerage.
+- Exchange transaction charges.
+- Securities transaction tax.
+- Stamp duty.
+- Clearing charges.
+- GST.
+- Bid-ask spread.
+- Slippage.
+- Liquidity restrictions.
+
+---
+
+### N. Backtesting and Replay
+
+**Responsibilities**
+
+- Point-in-time historical replay.
+- Purged walk-forward validation.
+- Candle-level replay.
+- News and event replay.
+- Entry and position replay.
+- Hypothetical execution.
+- Outcome classification.
+
+---
+
+### O. Learning Hub
+
+**Responsibilities**
+
+- Prediction-outcome evaluation.
+- Decision-quality evaluation.
+- Execution-quality evaluation.
+- Profitability evaluation.
+- Calibration reporting.
+- Candidate model governance.
+- Setup similarity reporting.
+
+---
+
+### P. Audit Module
+
+**Responsibilities**
+
+- Immutable recommendation snapshots.
+- Versioned evidence manifests.
+- Append-only audit events.
+- Replay manifests.
+- Data lineage.
+- Sensitive-action auditing.
+
+---
+
+## 2. Module Dependency Map
+
+```mermaid
+flowchart TD
+    IAM[Identity and Security]
+    SHARED[Shared Contracts and Database]
+    MARKET[Market Data Gateway]
+    NEWS[News Intelligence]
+    TECH[Technical Analysis]
+    CANDLE[Candlestick Analysis]
+    FUND[Fundamental and Macro]
+    SENT[Sentiment]
+    OPT[Options Intelligence]
+    RISK[Risk Engine]
+    ML[ML Feature and Inference Interface]
+    EXPLAIN[Explainability]
+    ENTRY[Entry Decision Engine]
+    POSITION[Position Engine]
+    TRADE[Trade Intelligence]
+    AUDIT[Audit Snapshot]
+    PAPER[Paper Trading]
+    BACKTEST[Backtesting and Replay]
+    LEARN[Learning Hub]
+
+    SHARED --> IAM
+    SHARED --> MARKET
+    MARKET --> TECH
+    MARKET --> CANDLE
+    MARKET --> OPT
+    MARKET --> SENT
+    NEWS --> TRADE
+    FUND --> TRADE
+    TECH --> ML
+    CANDLE --> ML
+    OPT --> ML
+    SENT --> ML
+    NEWS --> ML
+    FUND --> ML
+    ML --> TRADE
+    MARKET --> RISK
+    OPT --> RISK
+    RISK --> ENTRY
+    RISK --> POSITION
+    ENTRY --> TRADE
+    POSITION --> TRADE
+    TRADE --> EXPLAIN
+    TRADE --> AUDIT
+    MARKET --> PAPER
+    OPT --> PAPER
+    RISK --> PAPER
+    PAPER --> BACKTEST
+    TRADE --> BACKTEST
+    BACKTEST --> LEARN
+    LEARN --> ML
+```
+
+### Development Phases
+
+1. Shared foundation.
+2. Identity and security.
+3. Market data and replay primitives.
+4. Technical, candle and options analysis.
+5. News, fundamental and sentiment evidence.
+6. ML interface and mock dual predictions.
+7. Risk engine.
+8. Entry engine.
+9. Position engine.
+10. Explainability and audit.
+11. Paper trading.
+12. Backtesting.
+13. Learning governance.
+
+---
+
+## 3. Database Schema Design
+
+### Ownership and Isolation
+
+- Every user-owned table includes `owner_user_id`.
+- `markets_*`, instrument and shared data tables have no user ownership.
+- RLS is applied to user-owned tables.
+- Application authorization is still mandatory.
+- Immutable snapshots include `owner_user_id` and a snapshot UUID.
+
+### Core Tables
+
+#### `users`
+
+- `id`
+- `email`
+- `password_hash`
+- `mfa_enabled`
+- `status`
+- `created_at`
+- `updated_at`
+
+#### `user_sessions`
+
+- `id`
+- `owner_user_id`
+- `session_fingerprint_hash`
+- `expires_at`
+- `revoked_at`
+- `mfa_verified_at`
+- `created_at`
+
+#### `mfa_credentials`
+
+- `id`
+- `owner_user_id`
+- `credential_type`
+- `credential_hash`
+- `enabled`
+- `created_at`
+
+#### `roles`, `permissions`, `user_roles`
+
+Role definitions and role assignments use standard foreign-key relationships.
+
+### Instruments and Market Data
+
+#### `instruments`
+
+- `id`
+- `symbol`
+- `exchange`
+- `instrument_type`
+- `currency`
+- `active`
+- `metadata`
+
+#### `option_contracts`
+
+- `id`
+- `instrument_id`
+- `symbol`
+- `expiry`
+- `strike`
+- `option_type`
+- `lot_size`
+- `tick_size`
+
+#### `market_bars`
+
+- `instrument_id`
+- `timeframe`
+- `bar_start`
+- `bar_end`
+- `open`, `high`, `low`, `close`
+- `volume`
+- `provider`
+- `provider_timestamp`
+- `retrieval_timestamp`
+- `data_origin`
+
+Primary key: instrument, timeframe, bar start and provider.
+
+#### `options_chain_snapshots`
+
+- `id`
+- `underlying_instrument_id`
+- `snapshot_timestamp`
+- `provider_timestamp`
+- `retrieval_timestamp`
+- `expiry`
+- `data_quality`
+- `data_origin`
+
+#### `option_chain_rows`
+
+- `snapshot_id`
+- `option_contract_id`
+- `ltp`
+- `bid`, `ask`
+- `bid_size`, `ask_size`
+- `volume`
+- `open_interest`
+- `change_in_open_interest`
+- `implied_volatility`
+- `delta`, `gamma`, `theta`, `vega`
+- `provider_timestamp`
+
+### Analysis Data
+
+#### `indicator_snapshots`
+
+- `id`
+- `instrument_id`
+- `market_bar_id`
+- `indicator_set_version`
+- `values_json`
+- `calculated_at`
+
+#### `candle_pattern_observations`
+
+- `id`
+- `instrument_id`
+- `market_bar_id`
+- `pattern_type`
+- `strength`
+- `confirmation_status`
+- `invalidation`
+- `supporting_evidence`
+- `calculated_at`
+- `method_version`
+
+#### `news_items`
+
+- `id`
+- `source_name`
+- `headline`
+- `published_at`
+- `retrieved_at`
+- `link`
+- `language`
+- `hash`
+- `verification_status`
+
+#### `news_relevance`
+
+- `news_item_id`
+- `instrument_id`
+- `relevance_score`
+- `sentiment`
+- `uncertainty`
+- `event_type`
+
+#### `fundamental_snapshots`
+
+- `instrument_id`
+- `instrument_scope`
+- `reported_period`
+- `metric_values`
+- `source`
+- `published_at`
+- `retrieved_at`
+
+#### `macro_snapshots`
+
+- `indicator_name`
+- `value`
+- `reported_at`
+- `effective_at`
+- `source`
+- `retrieved_at`
+
+### Prediction Tables
+
+#### `prediction_runs`
+
+- `id`
+- `underlying_instrument_id`
+- `completed_candle_id`
+- `option_contract_id`
+- `run_timestamp`
+- `status`
+- `processing_latency_ms`
+- `data_quality_status`
+
+#### `underlying_predictions`
+
+- `prediction_run_id`
+- `label`
+- `calibrated_probability_green`
+- `calibrated_probability_red`
+- `calibrated_probability_neutral`
+- `evidence_strength`
+- `sample_size`
+- `validation_start`
+- `validation_end`
+- `market_regime`
+- `model_id`
+- `feature_version`
+
+#### `option_premium_predictions`
+
+- `prediction_run_id`
+- `option_contract_id`
+- `label`
+- `probabilities`
+- `evidence_strength`
+- `sample_size`
+- `validation_period`
+- `market_regime`
+- `model_id`
+- `feature_version`
+
+#### `prediction_outcomes`
+
+- `prediction_run_id`
+- `prediction_type`
+- `predicted_label`
+- `actual_label`
+- `correct`
+- `evaluated_at`
+- `evaluation_window`
+
+### Trade Tables
+
+#### `trade_decision_runs`
+
+- `id`
+- `owner_user_id`
+- `prediction_run_id`
+- `decision_type`
+- `decision_class`
+- `market_state`
+- `created_at`
+
+#### `trade_rejections`
+
+- `decision_run_id`
+- `rejection_code`
+- `reason`
+- `evidence`
+- `severity`
+
+#### `entry_decisions`
+
+- `id`
+- `owner_user_id`
+- `decision_run_id`
+- `instrument_id`
+- `option_contract_id`
+- `entry_zone_low`
+- `entry_zone_high`
+- `stop_loss`
+- `target_1`
+- `target_2`
+- `risk_reward_ratio`
+- `quantity`
+- `maximum_estimated_loss`
+- `status`
+
+#### `position_decisions`
+
+- `id`
+- `owner_user_id`
+- `position_id`
+- `decision_run_id`
+- `decision`
+- `reason_codes`
+- `proposed_partial_exit_quantity`
+- `invalidated`
+- `created_at`
+
+#### `risk_calculations`
+
+- `decision_run_id`
+- `account_risk_before`
+- `account_risk_after`
+- `spread_cost_estimate`
+- `slippage_estimate`
+- `commission_estimate`
+- `statutory_cost_estimate`
+- `maximum_loss`
+
+### Snapshot and Audit Tables
+
+#### `decision_snapshots`
+
+- `id`
+- `owner_user_id`
+- `decision_run_id`
+- `snapshot_hash`
+- `market_data_manifest`
+- `news_manifest`
+- `indicator_manifest`
+- `options_manifest`
+- `fundamental_manifest`
+- `prediction_manifest`
+- `risk_manifest`
+- `model_manifest`
+- `strategy_manifest`
+- `created_at`
+
+The snapshot should be append-only and immutable at the application level.
+
+#### `audit_events`
+
+- `id`
+- `owner_user_id`
+- `actor_id`
+- `event_type`
+- `entity_type`
+- `entity_id`
+- `payload_hash`
+- `created_at`
+- `trace_id`
+
+### Paper Trading Tables
+
+#### `paper_accounts`
+
+- `id`
+- `owner_user_id`
+- `initial_balance`
+- `cash_balance`
+- `currency`
+
+#### `paper_orders`
+
+- `id`
+- `owner_user_id`
+- `position_id`
+- `option_contract_id`
+- `side`
+- `order_type`
+- `requested_quantity`
+- `limit_price`
+- `status`
+- `created_at`
+
+#### `paper_fills`
+
+- `id`
+- `paper_order_id`
+- `fill_quantity`
+- `fill_price`
+- `spread_cost`
+- `slippage_cost`
+- `brokerage`
+- `taxes`
+- `exchange_charges`
+- `filled_at`
+
+#### `paper_positions`
+
+- `id`
+- `owner_user_id`
+- `instrument_id`
+- `option_contract_id`
+- `quantity`
+- `average_fill_price`
+- `realized_pnl`
+- `unrealized_pnl`
+- `status`
+
+#### `hypothetical_rejected_trades`
+
+- `id`
+- `owner_user_id`
+- `decision_run_id`
+- `entry_fill`
+- `exit_fill`
+- `net_pnl`
+- `cost_breakdown`
+- `evaluation_status`
+
+### Learning Tables
+
+#### `model_versions`
+
+- `id`
+- `model_name`
+- `artifact_uri`
+- `feature_version`
+- `training_period`
+- `validation_period`
+- `status`
+- `approved_at`
+- `approved_by`
+
+#### `candidate_model_runs`
+
+- `candidate_model_id`
+- `active_model_id`
+- `walk_forward_manifest`
+- `performance_summary`
+- `promotion_status`
+
+#### `model_promotion_requests`
+
+- `id`
+- `candidate_model_id`
+- `requested_by`
+- `change_summary`
+- `status`
+- `requested_at`
+
+#### `model_promotion_approvals`
+
+- `request_id`
+- `approved_by`
+- `approved_at`
+- `decision`
+- `rollback_model_id`
+
+---
+
+## 4. API Endpoint Specifications
+
+### Identity
+
+- `POST /api/v1/auth/login`
+- `POST /api/v1/auth/mfa/verify`
+- `POST /api/v1/auth/refresh`
+- `POST /api/v1/auth/logout`
+- `GET /api/v1/auth/sessions`
+- `DELETE /api/v1/auth/sessions/{sessionId}`
+- `POST /api/v1/auth/logout-all`
+
+### Instruments and Market Data
+
+- `GET /api/v1/instruments`
+- `GET /api/v1/instruments/{symbol}`
+- `GET /api/v1/instruments/{symbol}/bars`
+- `GET /api/v1/options-chain/{symbol}`
+- `GET /api/v1/options-contracts/{symbol}/{expiry}`
+
+All market endpoints include:
+
+- `data_origin`
+- `provider`
+- `provider_timestamp`
+- `retrieval_timestamp`
+- `data_quality`
+
+### Analysis
+
+- `GET /api/v1/analysis/{symbol}/technical`
+- `GET /api/v1/analysis/{symbol}/candles`
+- `GET /api/v1/analysis/{symbol}/news`
+- `GET /api/v1/analysis/{symbol}/fundamentals`
+- `GET /api/v1/analysis/{symbol}/sentiment`
+
+### Prediction and Trade Intelligence
+
+- `POST /api/v1/prediction-runs/{symbol}`
+- `GET /api/v1/prediction-runs/{runId}`
+- `GET /api/v1/trade-intelligence/{symbol}`
+- `GET /api/v1/trade-intelligence/runs/{decisionRunId}`
+- `GET /api/v1/trade-intelligence/runs/{decisionRunId}/explanation`
+- `GET /api/v1/trade-intelligence/runs/{decisionRunId}/snapshot`
+
+### Entry and Position Management
+
+- `GET /api/v1/entry-decisions/{symbol}`
+- `POST /api/v1/positions/{positionId}/evaluate`
+- `GET /api/v1/positions/{positionId}/decision`
+
+Positions are read and managed only by their owner.
+
+### Paper Trading
+
+- `POST /api/v1/paper/accounts`
+- `GET /api/v1/paper/accounts/{accountId}`
+- `POST /api/v1/paper/orders`
+- `GET /api/v1/paper/orders/{orderId}`
+- `POST /api/v1/paper/orders/{orderId}/cancel`
+- `GET /api/v1/paper/positions`
+- `POST /api/v1/paper/positions/{positionId}/close`
+- `POST /api/v1/paper/positions/{positionId}/partial-exit`
+
+### Learning and Governance
+
+- `GET /api/v1/learning/setup-performance`
+- `GET /api/v1/learning/prediction-quality`
+- `GET /api/v1/learning/decision-quality`
+- `GET /api/v1/learning/execution-quality`
+- `GET /api/v1/learning/profitability`
+- `GET /api/v1/models`
+- `GET /api/v1/models/{modelId}`
+- `POST /api/v1/models/candidates`
+- `POST /api/v1/models/{modelId}/promotion-request`
+- `POST /api/v1/models/promotions/{requestId}/approve`
+- `POST /api/v1/models/promotions/{requestId}/reject`
+- `POST /api/v1/models/{modelId}/rollback`
+
+Model endpoints require re-authentication and elevated privileges.
+
+### Representative Prediction Response
+
+```json
+{
+  "run_id": "uuid",
+  "status": "COMPLETED",
+  "completed_candle": {
+    "candle_end": "2026-11-22T10:25:00+05:30",
+    "data_origin": "MOCK",
+    "data_quality": "FRESH"
+  },
+  "underlying_prediction": {
+    "instrument": "NIFTY",
+    "label": "GREEN",
+    "probabilities": {
+      "green": 0.58,
+      "red": 0.27,
+      "neutral": 0.15
+    },
+    "evidence_strength": "MODERATE",
+    "sample_size": 18420,
+    "validation_period": {
+      "from": "2024-01-01",
+      "to": "2025-12-31"
+    },
+    "market_regime": "TRENDING_VOLATILE",
+    "model_version": "underlying-v1.0",
+    "feature_version": "features-v1.2"
+  },
+  "option_prediction": {
+    "contract": "NIFTY26NOV2612000CE",
+    "label": "GREEN",
+    "probabilities": {
+      "green": 0.52,
+      "red": 0.31,
+      "neutral": 0.17
+    },
+    "evidence_strength": "MODERATE",
+    "sample_size": 6150,
+    "validation_period": {
+      "from": "2024-01-01",
+      "to": "2025-12-31"
+    },
+    "model_version": "option-premium-v1.0",
+    "feature_version": "features-v1.2"
+  },
+  "processing_latency_ms": 840
+}
+```
+
+### Representative Trade Response
+
+```json
+{
+  "decision": "BUY CALL",
+  "instrument": "NIFTY",
+  "contract": "NIFTY26NOV2612000CE",
+  "entry_zone": {
+    "low": 118.5,
+    "high": 121
+  },
+  "stop_loss": 109,
+  "targets": [132, 145],
+  "risk_reward_ratio": 1.7,
+  "quantity": 50,
+  "maximum_estimated_loss": 628.5,
+  "underlying_prediction": "GREEN",
+  "option_premium_prediction": "GREEN",
+  "market_regime": "TRENDING_VOLATILE",
+  "reasons": [],
+  "contradictory_evidence": [],
+  "invalidation_conditions": [],
+  "timestamps": {},
+  "model_versions": {}
+}
+```
+
+The final implementation should omit empty evidence arrays in favour of explicit evidence objects.
+
+---
+
+## 5. Dual 5-Minute Prediction Pipeline
+
+### Processing Stages
+
+1. Candle completion event.
+2. Snapshot locking.
+3. Freshness validation.
+4. Underlying bar validation.
+5. Option-chain validation.
+6. Feature extraction.
+7. Independent underlying inference.
+8. Independent option-premium inference.
+9. Probability calibration.
+10. Volatility/transaction-cost-aware label selection.
+11. Trade state evaluation.
+12. Risk validation.
+13. Explanation assembly.
+14. Immutable snapshot.
+15. API publication.
+
+### Measurable Latency Targets
+
+| Stage | Target |
+|---|---|
+| Candle detection and snapshot lock | ≤ 100 ms |
+| Data freshness checks | ≤ 150 ms |
+| Feature extraction | ≤ 300 ms |
+| Underlying prediction | ≤ 500 ms |
+| Option-premium prediction | ≤ 700 ms |
+| Risk and decision evaluation | ≤ 300 ms |
+| Explanation and snapshot assembly | ≤ 500 ms |
+| End-to-end publication | ≤ 2.0 seconds at P95 |
+
+Initial operational alerts:
+
+- Warning at P95 above 2 seconds.
+- Critical at P95 above 5 seconds.
+- No publish if processing exceeds 10 seconds.
+
+The end-to-end deadline must be measured from confirmed completed-candle timestamp. Latency metrics must distinguish:
+
+- Data wait.
+- Feature generation.
+- Model inference.
+- Snapshot generation.
+- API publication.
+
+### Exact GREEN/RED/NEUTRAL Label Definitions
+
+Labels apply independently to:
+
+- Underlying close-to-close change.
+- Selected option LTP change.
+
+Labels must be generated using the completed interval immediately after the 5-minute candle and evaluated against the next completed candle.
+
+#### Underlying
+
+- `GREEN`: Next-candle close minus current candle close is greater than or equal to `+k × ATR_5m`, adjusted for volatility and spread.
+- `RED`: Next-candle close minus current candle close is less than or equal to `-k × ATR_5m`.
+- `NEUTRAL`: The absolute move is smaller than the respective threshold.
+
+Initial defaults:
+
+- `k = 0.25`.
+- ATR window: 14 completed 5-minute candles.
+- Direction labels are only measured after the next candle closes.
+- One-tick noise must not become GREEN or RED.
+
+#### Option Premium
+
+- `GREEN`: Net premium increase after next-candle LTP and midpoint is at least `k × typical spread + transaction-cost threshold`.
+- `RED`: Net premium decrease after next-candle LTP and midpoint is at least `k × typical spread + transaction-cost threshold`.
+- `NEUTRAL`: Premium movement is inside the combined spread/slippage/transaction-cost band.
+
+Initial option thresholds:
+
+- Combined threshold = expected spread movement + slippage allowance + estimated round-trip transaction costs.
+- Multipliers must be calibrated separately for ATM and OTM contracts.
+- A theoretical label must not be created from a stale bid/ask snapshot.
+
+This makes NEUTRAL class-specific: GREEN and RED movements must survive realistic volatility, spread and transaction costs.
+
+### Model Probability Handling
+
+For three-class output:
+
+- Probabilities must sum to 1.
+- Each class receives a calibrated probability.
+- The final label is derived from the class probability and threshold policy.
+- NEUTRAL is not simply "all probabilities are low".
+
+A class probability exceeding the calibrated threshold does not guarantee profitability. It only represents a calibrated directional classification under the validation distribution.
+
+### Data Snapshot Lock
+
+The prediction run must retain:
+
+- Candle ID.
+- Option-chain snapshot ID.
+- Instrument and contract.
+- Feature manifest.
+- Indicator values.
+- News snapshot IDs.
+- Macro snapshot IDs.
+- Model and feature versions.
+- Timestamp and latency.
+
+---
+
+## 6. Entry Decision Engine
+
+### Decision States
+
+- `BUY CALL`
+- `BUY PUT`
+- `WAIT`
+- `NO_TRADE`
+
+### Decision Priority
+
+1. Data quality.
+2. Liquidity.
+3. Position risk.
+4. Event risk.
+5. Invalidation.
+6. Risk/reward.
+7. Predicted option premium direction.
+8. Supporting evidence.
+9. User-specific controls.
+
+### HARD NO-TRADE Conditions
+
+- Stale or incomplete underlying data.
+- Stale or incomplete options chain.
+- Bid-ask spread above configured threshold.
+- Insufficient visible or rolling volume.
+- Maximum loss above risk limit.
+- Risk/reward below configured minimum.
+- Missing stop-loss.
+- Contradictory evidence exceeding configured threshold.
+- High-impact event inside configured buffer.
+- Expiry or assignment constraints.
+- Overnight risk outside configured limits.
+- Liquidity deterioration or unusable chain depth.
+
+### Recommended Rule Shape
+
+A BUY CALL candidate requires:
+
+- Fresh and complete data.
+- Bullish or sufficiently bullish evidence.
+- Positive independent premium prediction or a tradeable premium profile.
+- Liquidity pass.
+- Risk pass.
+- Option IV and Greeks appropriate for strategy.
+- No unresolved high-impact event conflict.
+- Sufficient historical setup support.
+
+A BUY PUT candidate applies the symmetric logic.
+
+WAIT is used when:
+
+- Evidence is incomplete but may become clear.
+- Market regime is transitional.
+- Premium and underlying predictions conflict with low evidence.
+- Entry level is not yet reached.
+- Volatility makes the setup uncertain.
+
+NO TRADE is used when:
+
+- A material guardrail fails.
+- There is no acceptable contract.
+- The risk/reward is insufficient.
+- A high-impact event makes the setup unsafe.
+- Liquidity or data quality is unacceptable.
+
+---
+
+## 7. Position Management Engine
+
+### Decision States
+
+- `HOLD`
+- `EXIT`
+
+An existing position also requires `REVIEW` internally but should not expose it as a trader-facing recommendation.
+
+### Priority Rules
+
+1. `EXIT` if the stop-loss is breached or executable.
+2. `EXIT` if the configured invalidation event occurs.
+3. `EXIT` if liquidity deteriorates beyond the contract threshold.
+4. `EXIT` if maximum position loss is reached.
+5. `EXIT` if expiry risk becomes unacceptable.
+6. `EXIT` if an overnight or event-risk policy is breached.
+7. `HOLD` while the thesis and guardrails remain valid.
+
+A red 5-minute prediction alone does not trigger EXIT.
+
+### Partial-Exit Logic
+
+Partial exits require:
+
+- Minimum executable quantity.
+- Spread and slippage-aware fills.
+- Remaining position retains acceptable risk.
+- Stop-loss moves only according to a documented rule.
+- No partial exit if remaining position would be too small or illiquid.
+- Partial exits are separated from full exit in audit outcomes.
+
+### Overnight Handling
+
+- End-of-day open-position evaluation.
+- Stop overnight positions only if policy and user preference permit.
+- Identify gap risk.
+- Reject carrying expiry-day or event-sensitive positions if prohibited.
+- Apply wider overnight stop/maximum-loss settings.
+- Required new data snapshot at the next session open.
+
+### Expiry-Day Handling
+
+- Flag expiry-day instruments.
+- Reject illiquid strikes.
+- Increase gamma and spread sensitivity.
+- Enforce earlier entry cutoff.
+- Require explicit expiry policy.
+- Prohibit entry unless liquidity, spread and data remain acceptable.
+- Evaluate time-to-expiry risk for proposed targets.
+
+### Liquidity Deterioration
+
+- Compare current spread against entry spread.
+- Compare volume and open interest against rolling thresholds.
+- Scale or reject exit if only a small quantity is executable.
+- Avoid assuming full-sized market orders can fill.
+- Record estimated partial-fill quantity and cost.
+
+### Partial-Exit Risk
+
+- Recalculate risk after each fill.
+- Recalculate break-even cost.
+- Update stop-loss and quantity.
+- Do not release free profit claims until actual paper or live execution.
+- Evaluate whether partial fills increase or reduce position concentration risk.
+
+---
+
+## 8. Learning Hub and Model Promotion
+
+### Four Metric Groups
+
+#### Prediction Quality
+
+- Direction accuracy for underlying.
+- Direction accuracy for premium.
+- Brier score.
+- Log loss.
+- Calibration slope and intercept.
+- Confusion matrix.
+- Performance by volatility and market regime.
+- Missed-opportunity rate.
+
+#### Decision Quality
+
+- Entry accepted appropriately.
+- WAIT/NO TRADE justified.
+- Rejected setup outcome.
+- Hold/Exit appropriateness.
+- Invalidation timing.
+- Contradictory evidence handling.
+
+#### Execution Quality
+
+- Simulated entry realism.
+- Stop/target realism.
+- Spread and slippage impact.
+- Partial-fill frequency.
+- Maximum adverse/favorable excursion.
+- Overnight or expiry slippage.
+
+#### Profitability
+
+- Gross P&L.
+- Net P&L.
+- Transaction cost.
+- Maximum drawdown.
+- Sharpe or equivalent risk-adjusted measure.
+- Profit factor.
+- Performance by expiry, volatility and market regime.
+
+### Promotion Workflow
+
+1. Train candidate model.
+2. Run point-in-time feature validation.
+3. Run walk-forward backtests.
+4. Produce model card and calibration report.
+5. Run candidate in shadow mode.
+6. Compare against active model.
+7. Apply minimum sample and regime coverage gates.
+8. Generate promotion request.
+9. Require manual human approval.
+10. Activate candidate.
+11. Preserve active model for rollback.
+12. Record approval and audit data.
+
+### Promotion Prohibitions
+
+- Never promote after a single win or small sample.
+- Never promote solely because backtest P&L improved.
+- Never promote if probability calibration degraded materially.
+- Never promote if a significant regime lacks coverage.
+- Never promote without a rollback model.
+- Never bypass audit approval.
+
+### Rollback
+
+- Immediate rollback to the prior approved model.
+- Preserve the candidate version for diagnosis.
+- Automatically stop activation if model/artifact integrity fails.
+- Mark predictions produced during the candidate period for lineage tracking.
+
+---
+
+## 9. Testing Strategy
+
+### Unit Tests
+
+- Indicator calculations.
+- Candle patterns.
+- Freshness and stale-data logic.
+- Probability normalization.
+- GREEN/RED/NEUTRAL thresholds.
+- Transaction-cost estimates.
+- Entry rules.
+- Position rules.
+- Partial exits.
+- Risk calculations.
+- News deduplication.
+- Pydantic contract validation.
+
+### Integration Tests
+
+- FastAPI and PostgreSQL.
+- Migrations and RLS.
+- Mock provider ingestion.
+- Prediction orchestration.
+- Option-contract selection.
+- Paper-order lifecycle.
+- Snapshot reconstruction.
+- Replay from immutable data.
+- Learning metrics.
+
+### Frontend Tests
+
+- Trade Intelligence detail sections.
+- Mock/live data badges.
+- Missing evidence states.
+- Invalid/no-trade explanations.
+- Session and MFA flows.
+- RLS-safe API response handling.
+
+### Security Tests
+
+- Cross-user isolation.
+- RLS bypass attempts.
+- CSRF checks.
+- Session revocation.
+- MFA bypass attempts.
+- Secret logging checks.
+- Authorization on every mutation.
+- Model-promotion authorization.
+- SQL injection and input fuzzing.
+- Rate limiting.
+
+### Market Data Tests
+
+- Candle closure timing.
+- Missing bars.
+- Duplicate bars.
+- Provider conflicts.
+- Stale chain.
+- Spread widening.
+- Partial chain.
+- Overnight and expiry-day data.
+
+### Backtesting Tests
+
+- Point-in-time joins.
+- Walk-forward boundaries.
+- Purged overlap.
+- Regime separation.
+- No look-ahead bias.
+- Rejected-trade replay.
+- Cost and slippage impact.
+
+### Model Tests
+
+- Probability sums.
+- Calibration.
+- Feature mismatch.
+- Missing-feature handling.
+- Label correctness.
+- Candidate comparison.
+- Rollback integrity.
+- Sample-size and regime gates.
+
+### Performance Tests
+
+- P95 and P99 prediction latency.
+- Database query budgets.
+- Snapshot size.
+- Worker throughput.
+- API publication deadlines.
+
+---
+
+## 10. Development Milestones
+
+### Milestone 1 — Foundation
+
+**Deliverables**
+
+- Docker Compose development environment.
+- FastAPI application.
+- Next.js shell.
+- PostgreSQL and migrations.
+- Mock data providers.
+- Basic authentication.
+- Session management.
+- MFA foundation.
+- Structured audit events.
+- RLS scaffolding.
+
+**Completion criteria**
+
+- Unit and integration test suites pass.
+- Mock data is visibly marked.
+- Cross-user access is blocked.
+- Database can be reset and migrated deterministically.
+
+---
+
+### Milestone 2 — Market Evidence Engine
+
+**Deliverables**
+
+- Instruments.
+- 5-minute bars.
+- Option-chain snapshots.
+- Technical indicators.
+- Candle observations.
+- News and event mocks.
+- Fundamental and macro schemas.
+- Sentiment module.
+
+**Completion criteria**
+
+- 5-minute replay works.
+- Stale data is detected.
+- Indicators and candle patterns are reproducible.
+- No mock/live confusion.
+
+---
+
+### Milestone 3 — Dual Prediction Pipeline
+
+**Deliverables**
+
+- Feature pipelines.
+- Independent models or deterministic mock inference interfaces.
+- Probability calibration.
+- Exact label logic.
+- Prediction-run storage.
+- Latency monitoring.
+- Data quality gates.
+
+**Completion criteria**
+
+- One run produces both predictions.
+- No prediction is published from stale data.
+- Latency target is measured and reported.
+- Prediction snapshots are replayable.
+
+---
+
+### Milestone 4 — Trade Intelligence
+
+**Deliverables**
+
+- Entry engine.
+- Position engine.
+- Risk engine.
+- Option contract-selection engine.
+- Explainability response.
+- Trade detail UI.
+- Immutable decision snapshots.
+
+**Completion criteria**
+
+- Every exposed recommendation has evidence.
+- NO TRADE and WAIT explanations work.
+- A RED next-candle prediction does not unilaterally trigger exit.
+- Risk and liquidity rejections pass tests.
+
+---
+
+### Milestone 5 — Paper Trading
+
+**Deliverables**
+
+- Paper accounts.
+- Orders and fills.
+- Realistic cost engine.
+- Positions.
+- Partial exits.
+- Rejected-trade hypothetical execution.
+- P&L reporting.
+
+**Completion criteria**
+
+- Partial fills are represented.
+- Costs reduce P&L realistically.
+- Liquidity prevents impossible fills.
+- No live order API exists.
+
+---
+
+### Milestone 6 — Backtesting and Replay
+
+**Deliverables**
+
+- Historical replay.
+- Walk-forward framework.
+- Event replay.
+- Prediction outcome evaluation.
+- Decision and execution evaluation.
+
+**Completion criteria**
+
+- No look-ahead bias.
+- Purged validation passes.
+- Decision snapshots reproduce earlier analysis.
+- Rejected trades are evaluated.
+
+---
+
+### Milestone 7 — Learning Governance
+
+**Deliverables**
+
+- Candidate model registry.
+- Calibration reports.
+- Promotion workflow.
+- Approval and rollback.
+- Setup-performance reports.
+
+**Completion criteria**
+
+- Candidate promotion requires manual approval.
+- Previous active model remains available.
+- Small-sample promotion is blocked.
+- Rollback is verified.
+
+---
+
+### Milestone 8 — Controlled Hardening
+
+**Deliverables**
+
+- Security testing.
+- Rate limits.
+- Compliance review.
+- Production monitoring.
+- Licensed provider adapters.
+- Broker read-only review if approved.
+
+**Completion criteria**
+
+- Regulatory and licensing dependencies are resolved.
+- No real-money order capability exists.
+- Security scans pass.
+- Incident and secret-rotation procedures are documented.
+
+---
+
+## 11. First Implementation Milestone
+
+The first milestone should establish the technical foundation, not trade logic.
+
+### Exact Deliverables
+
+- Repository initialized.
+- Docker Compose for the frontend, backend and PostgreSQL.
+- FastAPI application with health endpoints.
+- Next.js application shell.
+- Alembic migrations.
+- PostgreSQL database configuration.
+- Environment-specific configuration.
+- Structured request tracing.
+- User registration and login.
+- MFA enrollment and verification skeleton.
+- Secure session model.
+- CSRF protection for applicable requests.
+- Basic role enforcement.
+- PostgreSQL RLS foundation.
+- Audit event schema.
+- Mock instrument and candle provider.
+- Mock 5-minute candle endpoint.
+- Mock options-chain endpoint with visible mock badges.
+- Basic instrument, bar and options-chain database tables.
+- Unit test and integration test foundation.
+- CI workflow for tests.
+
+### First-Milestone Completion Criteria
+
+- Fresh database setup succeeds.
+- Frontend calls the backend without hardcoded secrets.
+- Mock data is clearly labelled.
+- Login, MFA and logout pass tests.
+- Cross-user RLS test fails safely.
+- A mock 5-minute candle can be stored and retrieved.
+- A mock options-chain snapshot can be stored and queried.
+- Every request has a trace and audit identity.
+- No live broker or real-money order code exists.
+- Initial infrastructure documentation is available.
+
+---
+
+# Recommended Implementation Sequence
+
+1. Shared platform foundation.
+2. Identity and MFA.
+3. RLS and audit.
+4. Mock market data.
+5. PostgreSQL schemas.
+6. Test harness.
+7. Market evidence modules.
+8. Dual prediction pipeline.
+9. Entry and position engines.
+10. Explainability and UI.
+11. Paper trading.
+12. Backtesting and replay.
+13. Learning governance.
+14. Controlled provider integration.
+
+No implementation should begin until this complete plan is approved.

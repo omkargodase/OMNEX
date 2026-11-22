@@ -1,10 +1,10 @@
 # OMNEX UI/UX and Design System Specification
 
-**Design intent:** A premium professional trading/research terminal for Indian options markets. This document records the supplied visual direction and a reviewable information hierarchy; it is not a replacement for the missing original screen blueprint or approved wireframes.
+**Design intent:** A premium professional trading/research terminal for Indian options markets. The source directory contains two dashboard images, which are visual references only. Neither image is a complete dashboard specification or a blueprint for the other screens.
 
 ## Experience principles
 
-- Use a dark navy foundation, electric-blue and neon-cyan accents, green for positive/bullish information, and red for negative/bearish information. Keep surfaces, borders, type, spacing, tables, and cards consistent. Exact color values, fonts, scales, and breakpoints remain **TBD** until checked against the approved UI blueprint.
+- Use a dark navy foundation, electric-blue and neon-cyan accents, green for positive/bullish information, and red for negative/bearish information. Keep surfaces, borders, type, spacing, tables, and cards consistent. Exact color values, fonts, scales, and breakpoints remain **TBD** because the source images do not specify tokens.
 - Favor legible market data density, aligned numeric columns, clear units, visible timestamps, and restrained decoration. Use subtle transitions; avoid gratuitous gradients, motion, and generic SaaS dashboard patterns.
 - Responsive layouts must preserve instrument identity, data provenance, units, and risk context at every width. Define mobile/tablet behavior in wireframes before implementation.
 - Never make a simulated value look live. Display `MOCK`/`DEMO` adjacent to simulated data and preserve the label in charts, tables, detail views, exports, and paper-trade flows.
@@ -14,6 +14,15 @@
 ## Shared application structure
 
 The following is a planning hierarchy, not a locked layout: (1) persistent product navigation for the twelve modules; (2) a market-context header for selected underlying, session/time, and service/data status; (3) module workspace with a clear title and primary task; (4) supporting detail/evidence panels; (5) consistent notices for source, timestamp, freshness, and `MOCK`/`DEMO`. Exact placement, persistence rules, and compact/mobile navigation await the original blueprint.
+
+## Source dashboard image references
+
+| Reference | Visual cues to preserve as direction | Non-binding or conflicting content |
+|---|---|---|
+| `source/ui-references/a_detailed_cinematic_dark_themed_trading_dashboar.png` | Dark navy terminal, cyan/blue structure, green/red market color, chart and dense evidence cards, separate underlying/option next-candle cards, trade rationale, setup and position timeline. | The left navigation uses older labels (`Candle Intelligence`, `Trade Signals`, `Positions`, `Trade Journal`, `Backtest`) and omits modules. `Live Market`, `LIVE SIGNAL: BUY`, prices, confidence, position/P&L are image content, not live-data or behavior requirements. |
+| `source/ui-references/a_detailed_high_tech_dark_neon_ui_dashboard_for_o.png` | Denser multi-panel dashboard, approved twelve-module navigation names, market context, chart, option-chain/OI context, trade-plan and paper-performance visual hierarchy. | `Live Market`, displayed quotes, signal scores, AI insight, quantities/P&L, and all shown values are illustrative only. Its phrase “Smarter Signals. Better Trades.” does not replace the approved tagline “Smarter Signals. Better Decisions.” |
+
+Use the approved module list and tagline from the product specification. Do not turn image prices, signal calls, confidence gauges, P&L or `Live Market` labels into hardcoded or live-looking UI. Display `MOCK`/`DEMO` wherever simulated data appears.
 
 ### Shared design-system roles
 
@@ -71,7 +80,29 @@ The frontend consumes the FastAPI application through explicit typed contracts a
 - `GET /api/v1/options-chain/{symbol}` and mock snapshot capture/retrieval routes.
 - `/api/v1/auth/*` registration, login, refresh, logout, current identity, MFA, sessions, and access check routes.
 
-Future screens require versioned, typed API contracts for predictions, recommendations, evidence, risk/tradeability, charts/indicators, scanner, strategies/backtests, paper trading, performance/outcomes, learning/model lifecycle, alerts, news/events, and preferences. This document deliberately does not invent endpoint paths or response schemas. For each future contract, define ownership/authorization, trace ID, timestamps, provenance/freshness, `MOCK`/`DEMO` metadata, pagination/filtering, validation, and error semantics before building its UI. UI must never hardcode data that resembles live markets.
+The Detailed Implementation Plan supplies planned API paths; retain those paths rather than inventing alternatives. M2 analysis contracts are `GET /api/v1/analysis/{symbol}/technical`, `GET /api/v1/analysis/{symbol}/candles`, `GET /api/v1/analysis/{symbol}/news`, `GET /api/v1/analysis/{symbol}/fundamentals`, and `GET /api/v1/analysis/{symbol}/sentiment`. Instrument/contract dependencies include `GET /api/v1/instruments/{symbol}` and `GET /api/v1/options-contracts/{symbol}/{expiry}`. M1 currently implements only a subset of the planned paths. Future contracts must define ownership/authorization, trace ID, timestamps, provenance/freshness, `MOCK`/`DEMO` metadata, pagination/filtering, validation, and error semantics before their screens are built. UI must never hardcode data that resembles live markets.
+
+## Screens that still lack detailed specifications
+
+The source plan provides module behavior, data contracts, explanation sections, and two dashboard images; it does not provide complete wireframes or screen interaction specifications. Status by screen:
+
+| Screen | Available detail | Still required before implementation |
+|---|---|---|
+| Dashboard | Two non-binding visual references; broad dashboard information and data requirements. | Approved wireframe, panel priority/layout, exact navigation, responsive behavior, interactions, loading/empty/error states and data contracts. |
+| Trade Intelligence | Twelve required explanation sections, decision fields, entry/position rules, evidence and risk requirements. | Screen hierarchy, evidence disclosure, decision lifecycle, interaction states and responsive/detail behavior. |
+| Advanced Charts | Indicators/pattern catalog and chart cues in dashboard images. | Chart controls, timeframe/history behavior, overlays, linked option views, annotations, accessibility and error states. |
+| Option Chain | Required option metrics and contract-selection rules; visual cue in dashboard references. | Chain layout, expiry/strike selection, sorting/filtering, depth display, refresh/staleness behavior and interactions. |
+| Market Scanner | Product purpose and future market/evidence dependencies. | Filter catalogue, result ranking, match explanations, screen layout and interaction/error states. |
+| Strategy Lab | Product module named; strategy and learning concepts appear in source plan. | Its workflow, strategy definition UI, evaluation screens, scope and milestone are not specified. |
+| Paper Trading | Order/fill/position/cost lifecycle and safety requirements. | Account, order ticket, fill/partial-fill, position-management and confirmation/rejection screens. |
+| Performance | Source metrics for profitability, execution, decision and prediction quality. | User-facing metric layout, filters, comparison behavior, definitions/help and empty states. |
+| Learning Hub | Four metric groups and candidate promotion/approval/rollback workflow. | Feedback/replay/experiment screens, reviewer permissions, approval UX and model comparison layout. |
+| Alerts | Product module only; no detailed alert specification. | Rule creation, channels, severity, acknowledgement, delivery failures and history screens. |
+| News & Events | Required provenance, relevance, deduplication, conflict and unavailable states. | Feed/calendar layout, filters, source inspection and evidence-to-analysis interactions. |
+| Settings | Identity, security and user-specific configuration requirements. | Profile, MFA, sessions, permissions, risk/preferences screens and confirmation/error interactions. |
+| Registration, login, MFA and session management | API/security requirements in the source plan. | Complete authentication/onboarding, challenge/recovery, session revocation and re-authentication screens. |
+
+The dashboard images therefore make the dashboard visually referential, not fully specified. Trade Intelligence has the most detailed content contract, but still lacks a complete screen specification. No screen should be represented as approved beyond the requirements listed in its source contract.
 
 ## Visual and interaction acceptance checklist
 
@@ -85,4 +116,4 @@ Future screens require versioned, typed API contracts for predictions, recommend
 
 ## Specification gaps to reconcile
 
-The exact approved visual tokens, typefaces, component inventory, screen wireframes, navigation behavior, breakpoint definitions, charting library/interaction requirements, and accessibility conformance target are not in the available original-plan material. This specification records the provided direction and makes those omissions visible; it must be reconciled with the original blueprint before screen implementation.
+The exact approved color values, typefaces, component inventory, navigation placement, screen wireframes, responsive breakpoints, chart library/interaction requirements, and accessibility conformance target are absent from the source materials. The screen table above records the remaining module-specific gaps. Resolve them in screen specifications before implementing those screens; do not treat the visual references as implied acceptance criteria.
