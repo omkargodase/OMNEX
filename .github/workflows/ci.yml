@@ -63,6 +63,8 @@ jobs:
           cache-dependency-path: apps/web/package-lock.json
       - name: Install web dependencies
         run: npm ci
+      - name: Generate Next.js route types
+        run: npx next typegen
       - name: Check TypeScript
         run: npx tsc --noEmit --incremental false
       - name: Run ESLint
