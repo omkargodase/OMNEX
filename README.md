@@ -78,6 +78,7 @@ From `apps/web`:
 
 ```powershell
 npm ci
+npx next typegen
 npx tsc --noEmit --incremental false
 npm run lint
 npm run build
@@ -87,7 +88,7 @@ The TypeScript check, ESLint, and production build completed successfully in the
 
 ## CI
 
-`.github/workflows/ci.yml` provisions PostgreSQL, initializes the two database roles, applies migrations, runs the full API/PostgreSQL test suite, and checks web TypeScript, ESLint, and the production build on pushes and pull requests. A GitHub Actions execution result is not available from this workspace.
+`.github/workflows/ci.yml` provisions PostgreSQL, initializes the two database roles, applies migrations, runs the full API/PostgreSQL test suite, generates Next.js route types, and checks web TypeScript, ESLint, and the production build on pushes and pull requests. GitHub Actions run `45080879346` passed for commit `a8e18ff` after route-type generation was added before TypeScript checking; check the latest run before relying on subsequent changes.
 
 ## Environment and secrets
 
